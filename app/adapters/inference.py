@@ -141,10 +141,29 @@ def _post_9router(content, timeout_seconds: int) -> str:
             break
         try:
             delta = json.loads(chunk)["choices"][0]["delta"].get("content", "")
-        except (json.JSONDecodeError, KeyError, IndexError):
+        except (json.JSONDecodeError, KeyError, IndexError, AttributeError):
             continue
         text += delta
-    return text
+    if text:
+        return text
+    # Fallback: alguns providers do 9router (observado com os modelos do
+    # combo wpp-context: Synthetic e Agnes) não suportam streaming de
+    # verdade — o gateway anuncia Content-Type: text/event-stream mas devolve
+    # o objeto chat.completion NÃO-streamed completo, sem nenhum prefixo
+    # "data: " antes do payload (só um "data: [DONE]" solto no fim, às vezes
+    # colado sem quebra de linha). O parser acima nunca encontra chunk válido
+    # e "text" fica "", silenciosamente descartando toda resposta real —
+    # era a causa de contexts_indexed=0 em produção. Tenta então o shape de
+    # resposta não-streamed antes de desistir.
+    try:
+        obj = json.loads(_extract_json_object(raw))
+        message = obj["choices"][0]["message"]
+        content = message.get("content") if isinstance(message, dict) else None
+        if isinstance(content, str):
+            return content
+    except (json.JSONDecodeError, KeyError, IndexError, TypeError):
+        pass
+    return ""
 
 
 def classify_and_extract(
