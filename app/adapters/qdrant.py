@@ -55,6 +55,23 @@ def build_payload(
     return payload
 
 
+def ensure_context_collection(client: QdrantClient, collection_name: str, vector_size: int) -> None:
+    """Lazy create, same reasoning as ensure_messages_collection() below:
+    nothing else in the project creates collections, and with no guard here
+    upsert() 404s (`Collection 'wpp_context' doesn't exist!`) on a fresh
+    Qdrant instance or after a reset — which silently discarded every
+    "index" decision from the guardrail (indistinguishable, pre-fix, from
+    the 9router SSE-parsing bug that made everything go "discard" anyway;
+    found only once that bug was fixed and contexts started actually trying
+    to reach this upsert)."""
+    if client.collection_exists(collection_name):
+        return
+    from qdrant_client.http.models import Distance, VectorParams
+    client.create_collection(
+        collection_name, vectors_config=VectorParams(size=vector_size, distance=Distance.COSINE)
+    )
+
+
 def upsert(
     unit: ContextUnit,
     guardrail: GuardrailResult,
@@ -64,6 +81,7 @@ def upsert(
     media: list[dict] | None = None,
 ) -> None:
     client = client or QdrantClient(url=Settings().qdrant_url, timeout=30)
+    ensure_context_collection(client, collection_name, len(vector))
     client.upsert(
         collection_name=collection_name,
         points=[{
