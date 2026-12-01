@@ -1,18 +1,23 @@
 services:
   wpp-context:
     build: .
-    ports:
-      - "127.0.0.1:8003:8000"  # 8000/8001 ocupados por outros containers (sessionflow-*) no host
+    # network_mode: host (não bridge+ports): o Ollama deste host só escuta em
+    # 127.0.0.1:11434 (OLLAMA_HOST), por decisão de segurança — invisível a
+    # qualquer container em bridge mesmo com extra_hosts/host-gateway. Com
+    # network_mode:host o container enxerga 127.0.0.1 do host de verdade.
+    # Trade-off: a API passa a bindar a porta do host direto (8003, pra não
+    # colidir com sessionflow-api:8000) e o compose "ports:" não se aplica
+    # mais nesse modo.
+    network_mode: host
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8003"]
     environment:
       - EMBEDDING_MODEL=${EMBEDDING_MODEL:-nomic-embed-text}
-      - WPP_OLLAMA_URL=${WPP_OLLAMA_URL:-http://host.docker.internal:11434}
-      # fixo (não ${QDRANT_URL} do host): dentro do compose network o qdrant
-      # só é alcançável pelo nome do serviço, nunca por 127.0.0.1 (esse é o
-      # valor que o .env usa pro CLI rodando fora do container)
-      - QDRANT_URL=http://qdrant:6333
-      # texto+visão via 9router (decisão revista 2026-09-19) — gateway roda no
-      # host, não no compose network, por isso host.docker.internal.
-      - NINE_ROUTER_URL=${NINE_ROUTER_URL:-http://host.docker.internal:20128}
+      - WPP_OLLAMA_URL=${WPP_OLLAMA_URL:-http://127.0.0.1:11434}
+      # network_mode:host: qdrant (serviço separado, ainda em bridge) só é
+      # alcançável pela porta publicada em 127.0.0.1:6333, não mais pelo nome
+      # do serviço (não há mais rede de compose compartilhada).
+      - QDRANT_URL=http://127.0.0.1:6333
+      - NINE_ROUTER_URL=${NINE_ROUTER_URL:-http://192.168.31.231:20128}
       - NINE_ROUTER_COMBO=${NINE_ROUTER_COMBO:-wpp-context}
       - ANTHROPIC_AUTH_TOKEN=${ANTHROPIC_AUTH_TOKEN:?ANTHROPIC_AUTH_TOKEN precisa estar setado no host (token do 9router)}
       - INGEST_CONCURRENCY=${INGEST_CONCURRENCY:-1}

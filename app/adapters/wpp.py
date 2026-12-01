@@ -94,13 +94,23 @@ def history(
     timeout_seconds: int = DEFAULT_TIMEOUT_SECONDS,
 ) -> list[dict]:
     """Wraps `wpp.sh history <target> --start <start> --end <end>` (start/end
-    ISO 8601). Range with no messages returns []."""
+    ISO 8601). Range with no messages returns []. Also returns [] when the
+    underlying API reports the chat itself as not found in history (payload
+    `{"error": "...", "chat_not_found": true}` instead of a message list) —
+    without this guard that dict leaks into ingestion.run() as raw_messages,
+    which then iterates its *keys* (plain strings) and normalize() blows up
+    with "'str' object has no attribute 'get'" on the first one."""
     out = _run(
         "history", target, "--start", start, "--end", end,
         timeout_seconds=timeout_seconds,
     )
     body = out.rsplit("\nHTTP_CODE:", 1)[0]
-    return json.loads(body) if body.strip() else []
+    if not body.strip():
+        return []
+    parsed = json.loads(body)
+    if isinstance(parsed, dict) and parsed.get("chat_not_found"):
+        return []
+    return parsed
 
 
 def get_media(
