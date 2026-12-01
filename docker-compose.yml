@@ -24,6 +24,7 @@ services:
       # bater com Settings.whatsapp_env_path.expanduser() dentro dele.
       - ~/.claude/secrets/whatsapp.env:/root/.claude/secrets/whatsapp.env:ro
       - ~/.claude/secrets/whatsapp-lids.json:/root/.claude/secrets/whatsapp-lids.json:ro
+      - ~/.claude/skills/whatsapp-message/wpp.sh:/root/.claude/skills/whatsapp-message/wpp.sh:ro
     tmpfs:
       - /tmp/wpp-media
     depends_on:
