@@ -78,6 +78,27 @@ def _status(timeout_seconds: int = DEFAULT_TIMEOUT_SECONDS) -> str | None:
     return json.loads(body).get("status") if body.strip() else None
 
 
+def _status_safe(timeout_seconds: int = DEFAULT_TIMEOUT_SECONDS) -> str | None:
+    """Same as `_status`, but a transport-level failure (gateway DNS down,
+    `wpp.sh` exiting non-zero after its own retries) is treated as "not in
+    chat" instead of propagating.
+
+    2026-11-28 incident: the gateway's DNS was unreachable at 3am (`wpp.sh
+    status` exited 6 — curl's "couldn't resolve host"). `_status()` let that
+    `CalledProcessError` bubble straight out of `ensure_session()`, which had
+    no try/except around it — so instead of the documented "run continues,
+    failures get counted" behaviour, the exception killed `ingestion.run()`
+    before a single source was even attempted. Three consecutive nights
+    (11-28, 11-29, 11-30) produced zero indexed messages and zero `errors`
+    counted, because the crash happened before `summary` could record
+    anything — a silent gap worse than the one 2026-11-17 already fixed."""
+    try:
+        return _status(timeout_seconds)
+    except (WppError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
+        logger.warning("wpp status check failed (gateway unreachable?): %s", exc)
+        return None
+
+
 def ensure_session(timeout_seconds: int = DEFAULT_TIMEOUT_SECONDS) -> bool:
     """Self-heals a dropped WhatsApp session before a run: a down session
     doesn't raise anywhere, it just makes `history()` silently return []
@@ -92,15 +113,26 @@ def ensure_session(timeout_seconds: int = DEFAULT_TIMEOUT_SECONDS) -> bool:
     pretend everything is fine: the per-source fetches fail loudly, each
     failure is counted in `errors`, and the failed sources stay unmarked so
     the next run picks them up. A failed run is visible; a silent zero is
-    not."""
-    if _status(timeout_seconds) == "inChat":
+    not.
+
+    2026-11-28: every gateway call in this function goes through
+    `_status_safe`/best-effort `_run`, not the raising `_status`/`_run` —
+    a gateway that is fully unreachable (not just logged out) must still
+    let this function return False instead of raising past its caller."""
+    if _status_safe(timeout_seconds) == "inChat":
         return True
-    _run("bot-off", timeout_seconds=timeout_seconds)
+    try:
+        _run("bot-off", timeout_seconds=timeout_seconds)
+    except (WppError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
+        logger.warning("wpp bot-off failed (gateway unreachable?): %s", exc)
     time.sleep(3)
-    _run("bot-on", timeout_seconds=timeout_seconds)
+    try:
+        _run("bot-on", timeout_seconds=timeout_seconds)
+    except (WppError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
+        logger.warning("wpp bot-on failed (gateway unreachable?): %s", exc)
     for _ in range(9):
         time.sleep(2)
-        if _status(timeout_seconds) == "inChat":
+        if _status_safe(timeout_seconds) == "inChat":
             return True
     logger.warning("whatsapp session not in chat after bot-off/bot-on")
     return False

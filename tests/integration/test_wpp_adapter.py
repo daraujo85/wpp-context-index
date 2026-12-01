@@ -125,3 +125,24 @@ def test_history_raises_chat_not_found_distinctly():
     with patch("app.adapters.wpp.subprocess.run", return_value=_completed(body)):
         with pytest.raises(wpp.WppChatNotFoundError):
             wpp.history("nunes", "a", "b")
+
+
+def test_ensure_session_returns_false_when_gateway_unreachable(monkeypatch):
+    """2026-11-28 incident: the gateway's DNS was unreachable at 3am, so
+    every `wpp.sh status/bot-off/bot-on` call exited non-zero (curl exit 6,
+    "couldn't resolve host") after `_run`'s own retries. Before this fix,
+    `CalledProcessError` propagated straight out of `ensure_session()` —
+    there was no try/except around `_status()`/`_run()` inside it — which
+    crashed `ingestion.run()` before a single source was attempted. Three
+    consecutive nights (11-28, 11-29, 11-30) indexed zero messages with zero
+    `errors` counted, because the exception killed the run before `summary`
+    could record anything. `ensure_session()` must swallow a transport
+    failure and return False, exactly like it already does for a session
+    that stays logged out (`notConnected`)."""
+    monkeypatch.setattr(wpp, "ensure_session", _real_ensure_session)
+    with patch(
+        "app.adapters.wpp.subprocess.run",
+        side_effect=subprocess.CalledProcessError(6, ["wpp.sh", "status"]),
+    ):
+        with patch("app.adapters.wpp.time.sleep"):
+            assert wpp.ensure_session() is False
