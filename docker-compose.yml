@@ -35,6 +35,12 @@ services:
       # o diretório, o Docker segue a entrada do diretório a cada acesso, não
       # o inode do symlink, então sobrevive a qualquer reescrita sem restart.
       - ~/.claude/secrets/wpp-context-index:/root/.claude/secrets:ro
+      # wpp.sh: o adapter (app/adapters/wpp.py) faz shell out pra ele, e o
+      # endpoint /api/v1/source/media/{id} depende disso — sem o mount o
+      # container responde 500 (FileNotFoundError). Monta o DIRETORIO (mesmo
+      # motivo do secrets acima: bind de arquivo único trava no inode velho
+      # quando o host reescreve o arquivo).
+      - ~/.claude/skills/whatsapp-message:/root/.claude/skills/whatsapp-message:ro
       # Hot reload: a imagem faz `COPY app/ app/` (código congelado no build),
       # então editar no host não chegava no container sem rebuild+restart.
       # Bind do fonte + uvicorn --reload = editar arquivo já recarrega o worker.
