@@ -89,26 +89,74 @@ def message_point_id(message_id: str) -> str:
     # message ids are opaque WhatsApp strings, not hashes -> uuid5, deterministic
     return str(uuid.uuid5(_MESSAGE_ID_NAMESPACE, message_id))
 
+# Tokenizer 'multilingual' (o original) NAO indexa tokens puramente numericos:
+# "43223713883", "421", "1245259" nunca casam no full-text -> o boost lexical
+# da camada wpp_messages morre justo onde o dado e literal (CPF, protocolo,
+# ID de proposta). Medido: 119/328 msgs (36%) tem numero isolado.
+# 'word' + ascii_folding indexa numero E dobra acento (aniversario <-> aniversário).
+_TEXT_TOKENIZER = "word"
+_TEXT_INDEXED: set[str] = set()  # colecoes ja verificadas (evita GET por upsert)
+
+
+def ensure_text_index(client: QdrantClient, collection_name: str) -> None:
+    """Public: a busca tambem precisa do indice certo (o boost lexical de
+    `search_messages` usa o full-text do Qdrant). Idempotente."""
+    _ensure_text_index(client, collection_name)
+
+
 def ensure_messages_collection(client: QdrantClient, collection_name: str, vector_size: int) -> None:
     """Lazy create (nothing else in the project creates collections) + payload
     indexes: full-text on `text` for exact words/ids, keyword on the fields
-    the search filters on."""
-    if client.collection_exists(collection_name):
-        return
+    the search filters on.
+
+    Colecao ja existente com tokenizer antigo: o payload index e recriado
+    (drop + create) — Qdrant reindexa os pontos, e sem isso o full-text
+    continua cego pra numero."""
     from qdrant_client.http.models import (
         Distance, PayloadSchemaType, TextIndexParams, TextIndexType, TokenizerType, VectorParams,
     )
+    if client.collection_exists(collection_name):
+        _ensure_text_index(client, collection_name)
+        return
     client.create_collection(
         collection_name, vectors_config=VectorParams(size=vector_size, distance=Distance.COSINE)
     )
     client.create_payload_index(
         collection_name, "text",
         field_schema=TextIndexParams(
-            type=TextIndexType.TEXT, tokenizer=TokenizerType.MULTILINGUAL, lowercase=True,
+            type=TextIndexType.TEXT, tokenizer=TokenizerType(_TEXT_TOKENIZER),
+            lowercase=True, ascii_folding=True,
         ),
     )
     for field_name in ("context_id", "chat.id", "day"):
         client.create_payload_index(collection_name, field_name, field_schema=PayloadSchemaType.KEYWORD)
+
+
+def _ensure_text_index(client: QdrantClient, collection_name: str) -> None:
+    """Garante que o indice full-text de `text` use o tokenizer que indexa
+    numero. Idempotente: so mexe se o tokenizer atual for outro."""
+    if collection_name in _TEXT_INDEXED:
+        return
+    schema = (client.get_collection(collection_name).payload_schema or {}).get("text")
+    current = getattr(getattr(schema, "params", None), "tokenizer", None)
+    current = getattr(current, "value", current)
+    if current == _TEXT_TOKENIZER:
+        _TEXT_INDEXED.add(collection_name)
+        return
+    from qdrant_client.http.models import (
+        TextIndexParams, TextIndexType, TokenizerType,
+    )
+    if schema is not None:
+        client.delete_payload_index(collection_name, "text", wait=True)
+    client.create_payload_index(
+        collection_name, "text",
+        field_schema=TextIndexParams(
+            type=TextIndexType.TEXT, tokenizer=TokenizerType(_TEXT_TOKENIZER),
+            lowercase=True, ascii_folding=True,
+        ),
+        wait=True,
+    )
+    _TEXT_INDEXED.add(collection_name)
 
 def upsert_messages(
     points: list[dict],

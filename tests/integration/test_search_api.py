@@ -13,9 +13,9 @@ from app.services.search import SearchResult
 client = TestClient(app)
 
 _EXPECTED_KEYS = {
-    "id", "score", "title", "summary", "kind", "chat_name", "senders",
-    "first_timestamp", "source_message_ids", "media_types", "urls",
-    "source_url",
+    "id", "score", "score_dense", "band", "title", "summary", "kind",
+    "chat_name", "senders", "first_timestamp", "source_message_ids",
+    "media_types", "urls", "source_url",
 }
 
 

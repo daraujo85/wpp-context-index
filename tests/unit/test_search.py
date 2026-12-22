@@ -6,7 +6,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import app.adapters.inference as inference_module
-from app.services.search import search
+from app.services.search import band_for, search
 
 
 def _point(id_, score, title="", summary="", topics=None):
@@ -76,3 +76,45 @@ def test_search_without_identifier_keeps_pure_semantic_order(monkeypatch):
     results = search("pergunta qualquer sem identificador", client=client)
 
     assert [r.context_id for r in results] == ["p2", "p1"]
+
+
+def test_band_thresholds_per_collection():
+    # contextos: noise<0.70, weak<0.80, relevant<0.87, strong>=0.87
+    assert band_for(0.60, "wpp_context") == "noise"
+    assert band_for(0.75, "wpp_context") == "weak"
+    assert band_for(0.83, "wpp_context") == "relevant"
+    assert band_for(0.90, "wpp_context") == "strong"
+    # mensagens tem faixas mais altas (cosseno de msg curta e mais ruidoso)
+    assert band_for(0.75, "wpp_messages") == "noise"
+    assert band_for(0.85, "wpp_messages") == "weak"
+    assert band_for(0.89, "wpp_messages") == "relevant"
+    assert band_for(0.95, "wpp_messages") == "strong"
+
+
+def test_search_exposes_dense_score_and_band(monkeypatch):
+    monkeypatch.setattr(inference_module, "embed", lambda text: [0.1])
+    client = _FakeClient([
+        _point("p1", 0.60, title="a"),
+        _point("p2", 0.90, title="b"),
+    ])
+
+    results = search("q", client=client)
+
+    by_id = {r.context_id: r for r in results}
+    assert by_id["p1"].score_dense == 0.60
+    assert by_id["p1"].band == "noise"
+    assert by_id["p2"].score_dense == 0.90
+    assert by_id["p2"].band == "strong"
+    # score == dense quando nao ha boost lexical
+    assert by_id["p1"].score == 0.60
+
+
+def test_search_marks_exact_identifier_match_as_exact_band(monkeypatch):
+    monkeypatch.setattr(inference_module, "embed", lambda text: [0.1])
+    client = _FakeClient([_point("p2", 0.40, title="Bug ABC-123 no checkout")])
+
+    results = search("status do ABC-123", client=client)
+
+    assert results[0].band == "exact"
+    assert results[0].score_dense == 0.40
+    assert results[0].score > 1000

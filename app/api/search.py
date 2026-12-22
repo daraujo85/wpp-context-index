@@ -50,6 +50,8 @@ def _message_hit(h, settings: Settings) -> dict:
     return {
         "message_id": h.message_id,
         "score": h.score,
+        "score_dense": h.score_dense,
+        "band": h.band,
         "text": h.text,
         "chat_name": settings.chat_name(h.chat_id) if h.chat_id else None,
         "sender": h.sender,
@@ -83,6 +85,8 @@ def search_endpoint(request: SearchRequest, http: Request) -> dict:
                 {
                     "id": r.context_id,
                     "score": r.score,
+                    "score_dense": r.score_dense,
+                    "band": r.band,
                     "title": r.title,
                     "summary": r.summary,
                     "kind": None,

@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 from qdrant_client import QdrantClient
 
 from app.adapters import inference
+from app.adapters import qdrant
 from app.adapters.qdrant import messages_collection_for
 from app.config import Settings
 
@@ -27,16 +28,38 @@ _IDENTIFIER_PATTERN = re.compile(
 
 _LEXICAL_BOOST = 1000.0  # so um match exato supera qualquer score semantico (0..1)
 
+# Calibracao empirica (2026-12-21, indice vivo: 41 wpp_context / 328
+# wpp_messages, cosine nomic-embed-text). Ruido = 30 queries off-topic; positivos
+# = self-title da propria unidade + mensagens reais. Sao FAIXAS sobre o score
+# denso, nao porcentagem de match — cosseno nao e probabilidade.
+#   score < weak -> "noise" | < relevant -> "weak" | < strong -> "relevant" | >= -> "strong"
+# Colecoes de teste (wpp_context_test_x) usam as faixas de contexto.
+_BANDS_CONTEXTS = (("strong", 0.87), ("relevant", 0.80), ("weak", 0.70))
+_BANDS_MESSAGES = (("strong", 0.93), ("relevant", 0.88), ("weak", 0.78))
+_BAND_EXACT = "exact"  # match lexical de identificador — confia no dado, nao no cosseno
+
+
+def band_for(score_dense: float, collection_name: str) -> str:
+    """Faixa empirica do score denso. `score_dense` e o cosseno puro (0..1),
+    antes do boost lexical."""
+    bands = _BANDS_MESSAGES if collection_name.startswith("wpp_messages") else _BANDS_CONTEXTS
+    for label, threshold in bands:
+        if score_dense >= threshold:
+            return label
+    return "noise"
+
 
 @dataclass
 class SearchResult:
     context_id: str
-    score: float
+    score: float  # ranking: denso + boost lexical
     title: str | None
     summary: str | None
     chat_id: str | None
     topics: list[str] = field(default_factory=list)
     messages: list[dict] = field(default_factory=list)  # only filled with expand=True
+    score_dense: float = 0.0  # cosseno puro, antes do boost lexical
+    band: str = "noise"  # faixa empirica: noise|weak|relevant|strong|exact
 
 @dataclass
 class MessageHit:
@@ -50,6 +73,8 @@ class MessageHit:
     context_id: str | None
     media_ref: dict | None
     context: dict | None = None  # {title, summary} of the summary it belongs to
+    score_dense: float = 0.0  # cosseno puro, antes do boost lexical
+    band: str = "noise"  # faixa empirica: noise|weak|relevant|strong|exact
 
 
 def _lexical_fields(payload: dict) -> list[str]:
@@ -90,9 +115,11 @@ def search(
     results = []
     for point in response.points:
         payload = point.payload or {}
-        score = float(point.score)
-        if identifier and any(identifier in field_ for field_ in _lexical_fields(payload)):
-            score += _LEXICAL_BOOST
+        dense = float(point.score)
+        exact = bool(
+            identifier and any(identifier in field_ for field_ in _lexical_fields(payload))
+        )
+        score = dense + (_LEXICAL_BOOST if exact else 0.0)
         results.append(SearchResult(
             context_id=str(point.id),
             score=score,
@@ -100,6 +127,8 @@ def search(
             summary=payload.get("summary"),
             chat_id=(payload.get("chat") or {}).get("id"),
             topics=payload.get("topics") or [],
+            score_dense=dense,
+            band=_BAND_EXACT if exact else band_for(dense, collection_name),
         ))
 
     results.sort(key=lambda r: r.score, reverse=True)
@@ -147,6 +176,9 @@ def search_messages(
     messages_collection = messages_collection_for(collection_name)
     if not client.collection_exists(messages_collection):
         return []
+    # o full-text precisa do tokenizer que indexa numero (CPF/protocolo/ID) —
+    # sem isso o boost lexical morre justo no dado literal
+    qdrant.ensure_text_index(client, messages_collection)
 
     must = []
     if filters and "chat_id" in filters:
@@ -166,21 +198,23 @@ def search_messages(
         with_payload=True,
     )
 
-    by_id: dict[str, tuple[float, dict]] = {
-        str(p.id): (float(p.score), p.payload or {}) for p in response.points
+    by_id: dict[str, tuple[float, float, bool, dict]] = {
+        str(p.id): (float(p.score), float(p.score), False, p.payload or {}) for p in response.points
     }
     for p in lexical:
-        score, payload = by_id.get(str(p.id), (0.0, p.payload or {}))
-        by_id[str(p.id)] = (score + _LEXICAL_BOOST, payload)
+        score, dense, exact, payload = by_id.get(str(p.id), (0.0, 0.0, False, p.payload or {}))
+        by_id[str(p.id)] = (score + _LEXICAL_BOOST, dense, True, payload)
 
     hits = [
         MessageHit(
             score=score,
             chat_id=(payload.get("chat") or {}).get("id"),
             context_id=payload.get("context_id"),
+            score_dense=dense,
+            band=_BAND_EXACT if exact else band_for(dense, messages_collection),
             **_message_fields(payload),
         )
-        for score, payload in by_id.values()
+        for score, dense, exact, payload in by_id.values()
     ]
     hits.sort(key=lambda h: h.score, reverse=True)
     hits = hits[:limit]

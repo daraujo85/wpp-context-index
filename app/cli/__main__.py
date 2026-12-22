@@ -365,14 +365,20 @@ def main(argv: list[str] | None = None) -> int:
             print(f"search: query={args.query!r} scope=messages results={len(hits)}")
             for h in hits:
                 title = (h.context or {}).get("title")
-                print(f"  - {h.message_id} score={h.score:.3f} context={h.context_id} title={title!r}")
+                print(
+                    f"  - {h.message_id} score={h.score:.3f} dense={h.score_dense:.3f} "
+                    f"band={h.band} context={h.context_id} title={title!r}"
+                )
                 print(f"      {(h.sender or {}).get('name')}: {h.text!r}")
         else:
             extra = {"expand": True} if args.expand else {}
             results = search_service.search(args.query, **extra)
             print(f"search: query={args.query!r} results={len(results)}")
             for r in results:
-                print(f"  - {r.context_id} score={r.score:.3f} title={r.title!r}")
+                print(
+                    f"  - {r.context_id} score={r.score:.3f} dense={r.score_dense:.3f} "
+                    f"band={r.band} title={r.title!r}"
+                )
                 for m in r.messages:
                     print(f"      {(m['sender'] or {}).get('name')}: {m['text']!r}")
     elif args.command == "inspect":

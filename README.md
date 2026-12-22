@@ -122,6 +122,22 @@ opcionais; `"expand": true` anexa as mensagens de cada resumo e
 `"scope": "messages"` busca nas mensagens (cada hit traz seu resumo).
 `GET /api/v1/source/{id}` devolve as mensagens com texto/remetente/hora.
 
+### Score e faixa de confiança
+
+Cada resultado traz `score`, `score_dense` e `band`:
+
+- `score` — ranking. Cosseno denso **+1000** se a query casou um
+  identificador exato (ticket `ABC-123`, URL, hash) no título/resumo/tópicos.
+ valor grande = match literal, não "1000x mais relevante".
+- `score_dense` — cosseno puro (0..1), antes do boost lexical.
+- `band` — faixa empírica do `score_dense`:
+  `noise` (ruído) · `weak` · `relevant` · `strong` · `exact` (match lexical).
+
+Cortes: `wpp_context` relevante ≥ 0.80, forte ≥ 0.87 ·
+`wpp_messages` relevante ≥ 0.88, forte ≥ 0.93.
+Calibrado em 2026-12-21 com 41 contextos / 328 mensagens; recalibrar quando
+o corpus crescer (faixas empíricas, cosseno não é probabilidade).
+
 ## Agendamento (ingestão diária via cron do host)
 
 PRD §18 proíbe Celery/Redis/scheduler novo. A ingestão diária roda via
