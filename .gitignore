@@ -10,6 +10,7 @@ graphify-out/
 .data/
 .claude/
 .jev/
+.sessionflow/
 
 # override local por host (Duck: network_mode host + porta 8003)
 docker-compose.override.yml
