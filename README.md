@@ -133,10 +133,18 @@ Cada resultado traz `score`, `score_dense` e `band`:
 - `band` — faixa empírica do `score_dense`:
   `noise` (ruído) · `weak` · `relevant` · `strong` · `exact` (match lexical).
 
-Cortes: `wpp_context` relevante ≥ 0.80, forte ≥ 0.87 ·
-`wpp_messages` relevante ≥ 0.88, forte ≥ 0.93.
-Calibrado em 2026-12-21 com 41 contextos / 328 mensagens; recalibrar quando
-o corpus crescer (faixas empíricas, cosseno não é probabilidade).
+Cortes (calibrados com queries reais, não com o título da própria unidade):
+
+| | weak | relevant | strong |
+|---|---|---|---|
+| `wpp_context` | ≥ 0.69 | ≥ 0.74 | ≥ 0.82 |
+| `wpp_messages` | ≥ 0.71 | ≥ 0.78 | ≥ 0.85 |
+
+Medido em 2026-12-21 (41 contextos / 328 mensagens, 16 queries escritas à mão
++ 60 derivadas dos topics, contra 20 queries off-topic): precisão top1 96%
+(contextos) / 88% (mensagens), zero falso positivo em `relevant+`.
+O `weak` fica acima do pior ruído medido (0.686) — recall ~85% dos acertos.
+Recalibrar quando o corpus crescer; faixas empíricas, cosseno não é probabilidade.
 
 ## Agendamento (ingestão diária via cron do host)
 

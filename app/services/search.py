@@ -29,13 +29,20 @@ _IDENTIFIER_PATTERN = re.compile(
 _LEXICAL_BOOST = 1000.0  # so um match exato supera qualquer score semantico (0..1)
 
 # Calibracao empirica (2026-12-21, indice vivo: 41 wpp_context / 328
-# wpp_messages, cosine nomic-embed-text). Ruido = 30 queries off-topic; positivos
-# = self-title da propria unidade + mensagens reais. Sao FAIXAS sobre o score
-# denso, nao porcentagem de match — cosseno nao e probabilidade.
+# wpp_messages, cosine nomic-embed-text). Sao FAIXAS sobre o score denso, nao
+# porcentagem de match — cosseno nao e probabilidade.
+#
+# Medido com QUERIES REAIS (16 escritas a mao + 60 derivadas dos topics,
+# com gabarito) contra 20 queries off-topic:
+#   wpp_context : positivos p10=0.672 med=0.768 | ruido max=0.686
+#   wpp_messages: positivos p25=0.740 med=0.793 | ruido max=0.699
+# O corte `weak` fica acima do PIOR ruido (0 FP); `relevant` cobre ~85% dos
+# acertos; `strong` ~45%. Bandas calibradas com self-title (query == titulo)
+# sao otimistas demais: self-title da 0.87, query real da 0.77.
 #   score < weak -> "noise" | < relevant -> "weak" | < strong -> "relevant" | >= -> "strong"
 # Colecoes de teste (wpp_context_test_x) usam as faixas de contexto.
-_BANDS_CONTEXTS = (("strong", 0.87), ("relevant", 0.80), ("weak", 0.70))
-_BANDS_MESSAGES = (("strong", 0.93), ("relevant", 0.88), ("weak", 0.78))
+_BANDS_CONTEXTS = (("strong", 0.82), ("relevant", 0.74), ("weak", 0.69))
+_BANDS_MESSAGES = (("strong", 0.85), ("relevant", 0.78), ("weak", 0.71))
 _BAND_EXACT = "exact"  # match lexical de identificador — confia no dado, nao no cosseno
 
 
